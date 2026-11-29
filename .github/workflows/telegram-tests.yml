@@ -1,7 +1,7 @@
 name: Telegram Command Tests
 on:
   push:
-    branches: [dev/body-telegram-yes-fix]
+    branches: [dev/body-telegram-yes-fix, dev/body-offset-retry-hardening]
   pull_request:
     branches: [main]
   workflow_dispatch:
