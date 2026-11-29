@@ -23,7 +23,7 @@ def send_telegram(chat_id, message, session=requests):
     response.raise_for_status()
     payload = response.json()
     if not payload.get("ok"):
-        raise RuntimeError(f"Telegram sendMessage rejected: {payload}")
+        raise RuntimeError(f"Telegram sendMessage rejected: {payload.get('description', payload)}")
     return payload
 
 
@@ -53,6 +53,16 @@ def process_update(update):
     return True
 
 
+def process_updates(updates, offset=None):
+    """Process a batch and return the next Telegram offset."""
+    for update in updates:
+        update_id = update.get("update_id")
+        if update_id is not None:
+            offset = max(offset or 0, update_id + 1)
+        process_update(update)
+    return offset
+
+
 def main():
     if not BOT_TOKEN or not ALLOWED_CHAT_ID:
         raise RuntimeError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in repository secrets.")
@@ -60,10 +70,8 @@ def main():
     offset = None
     while True:
         try:
-            for update in get_telegram_updates(offset):
-                # Advance offset even for ignored messages so they are not re-read forever.
-                offset = update.get("update_id", 0) + 1
-                process_update(update)
+            updates = get_telegram_updates(offset)
+            offset = process_updates(updates, offset)
         except requests.RequestException as exc:
             print(f"Telegram network/API request failed: {exc}", file=sys.stderr)
             time.sleep(5)
