@@ -1,0 +1,1 @@
+"""MyAlgoBot Body components."""
