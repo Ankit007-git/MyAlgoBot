@@ -90,11 +90,33 @@ def test_get_updates_raises_on_other_api_error(monkeypatch):
         poller.get_telegram_updates(session=session)
 
 
-def test_process_updates_advances_offset_for_all_updates():
+def test_process_updates_advances_offset_for_all_successful_updates(monkeypatch):
+    processed = []
+    monkeypatch.setattr(poller, "process_update", lambda update: processed.append(update["update_id"]))
     batch = [{"update_id": 10}, {"update_id": 12}]
     assert poller.process_updates(batch, offset=9) == 13
+    assert processed == [10, 12]
 
 
-def test_process_updates_does_not_move_offset_backwards():
+def test_process_updates_does_not_move_offset_backwards(monkeypatch):
+    monkeypatch.setattr(poller, "process_update", lambda update: None)
     batch = [{"update_id": 8}, {"update_id": 11}]
     assert poller.process_updates(batch, offset=10) == 12
+
+
+def test_process_updates_does_not_acknowledge_failed_update(monkeypatch):
+    processed = []
+
+    def fail_on_second(update):
+        processed.append(update["update_id"])
+        if update["update_id"] == 12:
+            raise RuntimeError("Telegram sendMessage failed")
+
+    monkeypatch.setattr(poller, "process_update", fail_on_second)
+    batch = [{"update_id": 10}, {"update_id": 12}, {"update_id": 13}]
+    with pytest.raises(RuntimeError, match="sendMessage failed"):
+        poller.process_updates(batch, offset=9)
+
+    # main() assigns the returned offset only if the whole batch succeeds.
+    # Therefore an exception leaves its prior offset (9) unchanged for retry.
+    assert processed == [10, 12]
