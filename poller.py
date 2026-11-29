@@ -54,13 +54,20 @@ def process_update(update):
 
 
 def process_updates(updates, offset=None):
-    """Process a batch and return the next Telegram offset."""
+    """Process a batch and return the next offset only after every update succeeds.
+
+    If handling/replying raises, the caller keeps its previous offset and Telegram
+    can redeliver the batch. This favors at-least-once handling over silently
+    dropping a user's command; a previously replied command may be repeated.
+    """
+    next_offset = offset
     for update in updates:
+        # Do not acknowledge this update to Telegram until its handling succeeds.
+        process_update(update)
         update_id = update.get("update_id")
         if update_id is not None:
-            offset = max(offset or 0, update_id + 1)
-        process_update(update)
-    return offset
+            next_offset = max(next_offset or 0, update_id + 1)
+    return next_offset
 
 
 def main():
