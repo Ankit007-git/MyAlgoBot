@@ -139,7 +139,11 @@ def main() -> None:
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = os.getenv("TELEGRAM_CHAT_ID")
     allowed = parse_allowed_user_ids(os.getenv("TELEGRAM_ALLOWED_USER_IDS"))
-    bot = TelegramSignalBot(token or "", chat_id or "", allowed)
+    state_file = os.getenv("TELEGRAM_UPDATE_OFFSET_FILE", ".telegram_update_offset")
+    bot = TelegramSignalBot(
+        token or "", chat_id or "", allowed,
+        state_file=state_file,
+    )
     bot.run_forever()
 
 
