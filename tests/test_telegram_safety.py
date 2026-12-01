@@ -98,10 +98,6 @@ class TelegramSafetyTests(unittest.TestCase):
             TelegramSignalBot("token", "456", set(), session=self.session)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_duplicate_update_is_ignored_after_restart(self):
         self.bot.handle_update(make_update(update_id=20))
         restarted = TelegramSignalBot(
@@ -110,3 +106,7 @@ if __name__ == "__main__":
         )
         self.assertIsNone(restarted.handle_update(make_update(update_id=20)))
         self.assertEqual(len(self.session.posts), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
