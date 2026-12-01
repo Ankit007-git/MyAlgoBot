@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -38,7 +39,8 @@ def is_authorized(update: dict[str, Any], expected_chat_id: str | None,
 class TelegramSignalBot:
     def __init__(self, token: str, chat_id: str, allowed_user_ids: set[int],
                  session: Any = requests, poll_interval: int = 3,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 state_file: str | Path = ".telegram_update_offset"):
         if not token or not chat_id or not allowed_user_ids:
             raise ValueError("TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and TELEGRAM_ALLOWED_USER_IDS are required")
         self.token = token
@@ -47,7 +49,23 @@ class TelegramSignalBot:
         self.session = session
         self.poll_interval = poll_interval
         self.sleep = sleep
-        self.offset: int | None = None
+        self.state_file = Path(state_file)
+        self.offset: int | None = self._load_offset()
+
+    def _load_offset(self) -> int | None:
+        try:
+            value = self.state_file.read_text(encoding="utf-8").strip()
+            return int(value) if value else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Cannot safely read Telegram update offset: {exc}") from exc
+
+    def _save_offset(self) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+        temporary.write_text(str(self.offset), encoding="utf-8")
+        temporary.replace(self.state_file)
 
     @property
     def api(self) -> str:
@@ -81,6 +99,7 @@ class TelegramSignalBot:
         if self.offset is not None and update_id < self.offset:
             return None
         self.offset = update_id + 1
+        self._save_offset()
 
         if not is_authorized(update, self.chat_id, self.allowed_user_ids):
             return None
