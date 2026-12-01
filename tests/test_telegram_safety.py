@@ -1,5 +1,6 @@
+import tempfile
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
 
 from poller import TelegramSignalBot, is_authorized, parse_allowed_user_ids
 
@@ -42,8 +43,16 @@ def make_update(update_id=10, user_id=123, chat_id=456, text="YES"):
 
 class TelegramSafetyTests(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.state_file = Path(self.temp_dir.name) / "telegram.offset"
         self.session = FakeSession()
-        self.bot = TelegramSignalBot("dummy-token", "456", {123}, session=self.session)
+        self.bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=self.session,
+            state_file=self.state_file,
+        )
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
 
     def test_allowlist_parses_numeric_ids(self):
         self.assertEqual(parse_allowed_user_ids("123, 456"), {123, 456})
@@ -91,3 +100,13 @@ class TelegramSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_duplicate_update_is_ignored_after_restart(self):
+        self.bot.handle_update(make_update(update_id=20))
+        restarted = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=self.session,
+            state_file=self.state_file,
+        )
+        self.assertIsNone(restarted.handle_update(make_update(update_id=20)))
+        self.assertEqual(len(self.session.posts), 1)
