@@ -1,0 +1,93 @@
+import unittest
+from unittest.mock import Mock
+
+from poller import TelegramSignalBot, is_authorized, parse_allowed_user_ids
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class FakeSession:
+    def __init__(self):
+        self.posts = []
+        self.gets = []
+
+    def post(self, url, **kwargs):
+        self.posts.append((url, kwargs))
+        return FakeResponse({"ok": True})
+
+    def get(self, url, **kwargs):
+        self.gets.append((url, kwargs))
+        return FakeResponse({"ok": True, "result": []})
+
+
+def make_update(update_id=10, user_id=123, chat_id=456, text="YES"):
+    return {
+        "update_id": update_id,
+        "message": {
+            "chat": {"id": chat_id},
+            "from": {"id": user_id},
+            "text": text,
+        },
+    }
+
+
+class TelegramSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.session = FakeSession()
+        self.bot = TelegramSignalBot("dummy-token", "456", {123}, session=self.session)
+
+    def test_allowlist_parses_numeric_ids(self):
+        self.assertEqual(parse_allowed_user_ids("123, 456"), {123, 456})
+
+    def test_invalid_allowlist_fails_closed(self):
+        with self.assertRaises(ValueError):
+            parse_allowed_user_ids("123,not-a-number")
+
+    def test_authorized_user_and_chat(self):
+        self.assertTrue(is_authorized(make_update(), "456", {123}))
+        self.assertFalse(is_authorized(make_update(user_id=999), "456", {123}))
+        self.assertFalse(is_authorized(make_update(chat_id=999), "456", {123}))
+
+    def test_yes_only_acknowledges_and_never_places_order(self):
+        reply = self.bot.handle_update(make_update(text="YES"))
+        self.assertIn("acknowledgement only", reply)
+        self.assertIn("No order will be placed", reply)
+        self.assertEqual(len(self.session.posts), 1)
+        self.assertNotIn("/order/place", self.session.posts[0][0])
+
+    def test_no_acknowledges_without_execution(self):
+        reply = self.bot.handle_update(make_update(text="NO"))
+        self.assertIn("NO received", reply)
+        self.assertEqual(len(self.session.posts), 1)
+
+    def test_unauthorized_update_is_ignored(self):
+        self.assertIsNone(self.bot.handle_update(make_update(user_id=999)))
+        self.assertEqual(self.session.posts, [])
+
+    def test_duplicate_update_is_ignored(self):
+        update = make_update(update_id=10)
+        self.bot.handle_update(update)
+        self.bot.handle_update(update)
+        self.assertEqual(len(self.session.posts), 1)
+
+    def test_unknown_command_is_ignored_but_offset_advances(self):
+        self.assertIsNone(self.bot.handle_update(make_update(text="HELLO")))
+        self.assertEqual(self.bot.offset, 11)
+        self.assertEqual(self.session.posts, [])
+
+    def test_missing_auth_configuration_rejected(self):
+        with self.assertRaises(ValueError):
+            TelegramSignalBot("token", "456", set(), session=self.session)
+
+
+if __name__ == "__main__":
+    unittest.main()
