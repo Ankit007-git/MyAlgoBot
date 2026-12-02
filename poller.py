@@ -1,206 +1,162 @@
+"""Signal-only Telegram acknowledgement bot.
+
+This module deliberately has no broker client, access token handling, or order API.
+Telegram YES/NO replies are acknowledgements only; execution remains manual.
+"""
+from __future__ import annotations
+
 import os
 import time
-import datetime
+from pathlib import Path
+from typing import Any, Callable
+
 import requests
-import pytz
 
-# ============ CONFIG - GitHub Secrets Se Aayega ============
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
-UPSTOX_CLIENT_ID = os.getenv("UPSTOX_CLIENT_ID")
-UPSTOX_CLIENT_SECRET = os.getenv("UPSTOX_CLIENT_SECRET")
-UPSTOX_REFRESH_TOKEN = os.getenv("UPSTOX_REFRESH_TOKEN")
-# FIX: http wala - https nahi
-UPSTOX_REDIRECT_URI = os.getenv("UPSTOX_REDIRECT_URI", "http://127.0.0.1:8000")
+TELEGRAM_API = "https://api.telegram.org"
 
-CAPITAL = 30000
-POLL_INTERVAL = 3  # 3 Sec me Check karega
 
-# ============ TELEGRAM FUNCTIONS ============
-def send_telegram(msg):
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": msg, "parse_mode": "Markdown"}
+def parse_allowed_user_ids(raw: str | None) -> set[int]:
+    """Parse the explicit Telegram user allow-list; fail closed on bad entries."""
+    if not raw:
+        return set()
     try:
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Telegram Send Error: {e}")
+        return {int(item.strip()) for item in raw.split(",") if item.strip()}
+    except ValueError as exc:
+        raise ValueError("TELEGRAM_ALLOWED_USER_IDS must be comma-separated numeric Telegram user IDs") from exc
 
-def get_telegram_updates(offset=None):
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
-    params = {"timeout": 10}
-    if offset:
-        params["offset"] = offset
-    try:
-        r = requests.get(url, params=params, timeout=15)
-        return r.json().get("result", [])
-    except Exception as e:
-        print(f"Telegram Get Error: {e}")
-        return []
 
-# ============ UPSTOX TOKEN REFRESH ============
-def get_fresh_token():
-    url = "https://api.upstox.com/v2/login/authorization/token"
-    data = {
-        "client_id": UPSTOX_CLIENT_ID,
-        "client_secret": UPSTOX_CLIENT_SECRET,
-        "refresh_token": UPSTOX_REFRESH_TOKEN,
-        "grant_type": "refresh_token",
-        "redirect_uri": UPSTOX_REDIRECT_URI
-    }
-    headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
-    r = requests.post(url, data=data, headers=headers, timeout=20)
-    if r.status_code != 200:
-        print(f"Token Refresh Failed: {r.text}")
-        return None
-    return r.json().get("access_token")
-
-# ============ UPSTOX ORDER ============
-def place_order(token, symbol="NIFTY", qty=1):
-    url = "https://api.upstox.com/v2/order/place"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "Content-Type": "application/json"}
-    # Yahan Tera Strategy Wala Symbol / Qty Aayega
-    # Abhi Demo ke liye MARKET Order ka Structure hai
-    payload = {
-        "quantity": qty,
-        "product": "I",
-        "validity": "DAY",
-        "price": 0,
-        "tag": "My_algo_Ak",
-        "instrument_token": symbol,
-        "order_type": "MARKET",
-        "transaction_type": "BUY",
-        "disclosed_quantity": 0,
-        "trigger_price": 0,
-        "is_amo": False
-    }
-    r = requests.post(url, json=payload, headers=headers, timeout=20)
-    print(f"Order Response: {r.text}")
-    return r.status_code == 200
-
-# ============ WEEKEND SUMMARY - UPSTOX SE REAL DATA ============
-def send_weekly_summary(token):
-    to_date = datetime.date.today()
-    from_date = to_date - datetime.timedelta(days=7)
-    url = f"https://api.upstox.com/v2/trade/trades?from_date={from_date}&to_date={to_date}"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    try:
-        r = requests.get(url, headers=headers, timeout=20)
-        trades = r.json().get("data", []) if r.status_code == 200 else []
-    except Exception as e:
-        print(f"Trades Fetch Error: {e}")
-        trades = []
-
-    if not trades:
-        msg = (
-            "📊 *5 Days Trade Summary*\n"
-            "------------------------\n"
-            "🗓️ Mon - Fri\n"
-            "📈 Total Trades: 0\n"
-            "💰 Total P&L: ₹0\n"
-            "------------------------\n"
-            "😴 Sat-Sun Market OFF Hai\n"
-            "Monday 9:15 pe Bot Fir ON Hoga."
-        )
-        send_telegram(msg)
-        return
-
-    total_trades = len(trades)
-    total_pnl = 0
-    wins = 0
-    losses = 0
-    for t in trades:
-        # Upstox kabhi average_price deta hai, kabhi buy/sell
-        buy = float(t.get("buy_price", 0) or t.get("average_price", 0) or 0)
-        sell = float(t.get("sell_price", 0) or t.get("average_price", 0) or 0)
-        qty = int(t.get("quantity", 0) or 0)
-        pnl = (sell - buy) * qty
-        total_pnl += pnl
-        if pnl > 0:
-            wins += 1
-        elif pnl < 0:
-            losses += 1
-
-    emoji = "🟢" if total_pnl >= 0 else "🔴"
-    msg = (
-        "📊 *5 Days Trade Summary - Upstox Real Data*\n"
-        "------------------------\n"
-        f"🗓️ Mon - Fri (Last 7 Days)\n"
-        f"📈 Total Trades: {total_trades}\n"
-        f"✅ Win: {wins} | ❌ Loss: {losses}\n"
-        f"{emoji} Total P&L: ₹{total_pnl:,.0f}\n"
-        "------------------------\n"
-        "😴 Sat-Sun Market OFF Hai\n"
-        "Monday 9:15 pe Bot Fir ON Hoga."
-    )
-    send_telegram(msg)
-    print(f"Weekly Summary Bhej Diya - P&L: {total_pnl}")
-
-# ============ MARKET TIME CHECK ============
-def is_market_time():
-    ist = pytz.timezone("Asia/Kolkata")
-    now = datetime.datetime.now(ist)
-    if now.weekday() >= 5:
+def is_authorized(update: dict[str, Any], expected_chat_id: str | None,
+                  allowed_user_ids: set[int]) -> bool:
+    message = update.get("message") or update.get("edited_message") or {}
+    chat = message.get("chat") or {}
+    sender = message.get("from") or {}
+    if not expected_chat_id or not allowed_user_ids:
         return False
-    t = now.hour * 60 + now.minute
-    return 540 <= t <= 945  # 9:00 - 15:45
+    return (str(chat.get("id", "")) == str(expected_chat_id)
+            and sender.get("id") in allowed_user_ids)
 
-# ============ MAIN LOOP ============
-def main():
-    print("Poller Started - Northflank Mode")
-    send_telegram(f"🟢 Bot ON - Northflank Mode\nCapital: {CAPITAL}\nAb YES likhte hi 3 Sec me Order lagega.")
-    offset = None
-    last_summary_sent = None
 
-    while True:
+class TelegramSignalBot:
+    def __init__(self, token: str, chat_id: str, allowed_user_ids: set[int],
+                 session: Any = requests, poll_interval: int = 3,
+                 sleep: Callable[[float], None] = time.sleep,
+                 state_file: str | Path = ".telegram_update_offset"):
+        if not token or not chat_id or not allowed_user_ids:
+            raise ValueError("TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and TELEGRAM_ALLOWED_USER_IDS are required")
+        self.token = token
+        self.chat_id = str(chat_id)
+        self.allowed_user_ids = set(allowed_user_ids)
+        self.session = session
+        self.poll_interval = poll_interval
+        self.sleep = sleep
+        self.state_file = Path(state_file)
+        self.offset: int | None = self._load_offset()
+
+    def _load_offset(self) -> int | None:
         try:
-            ist = pytz.timezone("Asia/Kolkata")
-            now = datetime.datetime.now(ist)
+            value = self.state_file.read_text(encoding="utf-8").strip()
+            return int(value) if value else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Cannot safely read Telegram update offset: {exc}") from exc
 
-            # --- SAT-SUN : SUMMARY BHEJ KE SO JAO ---
-            if now.weekday() >= 5:
-                today_str = now.strftime("%Y-%m-%d")
-                # Ek Din me 1 Baar hi Summary Bhejna hai, Baar-Baar Nahi
-                if last_summary_sent != today_str:
-                    token = get_fresh_token()
-                    if token:
-                        send_weekly_summary(token)
-                        last_summary_sent = today_str
-                    else:
-                        send_telegram("⚠️ Weekend Summary Fail: Token Refresh Nahi Hua. Redirect URI Check Karo.")
-                        last_summary_sent = today_str
-                print("Weekend Hai, 1 Ghanta So Raha Hu...")
-                time.sleep(3600)
-                continue
+    def _save_offset(self) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+        temporary.write_text(str(self.offset), encoding="utf-8")
+        temporary.replace(self.state_file)
 
-            # --- MON-FRI BUT MARKET BAND : SO JAO ---
-            if not is_market_time():
-                print("Market Closed, Sleeping 60s")
-                time.sleep(60)
-                continue
+    @property
+    def api(self) -> str:
+        return f"{TELEGRAM_API}/bot{self.token}"
 
-            # --- MARKET KHULA HAI : TELEGRAM SUNO ---
-            updates = get_telegram_updates(offset)
-            for u in updates:
-                offset = u["update_id"] + 1
-                msg_obj = u.get("message", {})
-                text = msg_obj.get("text", "").strip().upper()
+    def send(self, message: str) -> bool:
+        response = self.session.post(
+            f"{self.api}/sendMessage",
+            json={"chat_id": self.chat_id, "text": message},
+            timeout=15,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            description = payload.get("description", "invalid Telegram response") if isinstance(payload, dict) else "invalid Telegram response"
+            raise RuntimeError(f"Telegram sendMessage rejected: {description}")
+        return True
 
-                if text == "YES":
-                    send_telegram("✅ YES Mila. Order Laga Raha Hu...")
-                    token = get_fresh_token()
-                    if token and place_order(token):
-                        send_telegram("✅ Order Lag Gaya - Upstox Me Check Karo.")
-                    else:
-                        send_telegram("❌ Order Fail Hua. Token / Upstox Check Karo.")
+    def get_updates(self) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"timeout": 10}
+        if self.offset is not None:
+            params["offset"] = self.offset
+        response = self.session.get(f"{self.api}/getUpdates", params=params, timeout=15)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            description = payload.get("description", "invalid Telegram response") if isinstance(payload, dict) else "invalid Telegram response"
+            raise RuntimeError(f"Telegram getUpdates rejected: {description}")
+        result = payload.get("result")
+        if not isinstance(result, list):
+            raise RuntimeError("Telegram getUpdates returned a malformed result")
+        return result
 
-                elif text == "NO":
-                    send_telegram("❌ NO Mila. Order Cancel.")
+    def handle_update(self, update: dict[str, Any]) -> str | None:
+        update_id = update.get("update_id")
+        if not isinstance(update_id, int):
+            return None
+        # Advance offset exactly once per update, including unauthorized updates.
+        if self.offset is not None and update_id < self.offset:
+            return None
+        # Telegram update IDs must be non-negative integers; reject malformed data.
+        if update_id < 0:
+            return None
+        self.offset = update_id + 1
+        self._save_offset()
 
-            time.sleep(POLL_INTERVAL)
+        if not is_authorized(update, self.chat_id, self.allowed_user_ids):
+            return None
 
-        except Exception as e:
-            print(f"Main Loop Error: {e}")
-            time.sleep(10)
+        message = update.get("message") or update.get("edited_message") or {}
+        command = (message.get("text") or "").strip().upper()
+        if command == "YES":
+            reply = ("YES received. This is acknowledgement only. "
+                     "No order will be placed; execute manually after your own checks.")
+        elif command == "NO":
+            reply = "NO received. Acknowledgement recorded; no order has been or will be placed."
+        else:
+            return None
+        self.send(reply)
+        return reply
+
+    def run_once(self) -> int:
+        processed = 0
+        for update in self.get_updates():
+            self.handle_update(update)
+            processed += 1
+        return processed
+
+    def run_forever(self) -> None:
+        self.send("Signal-only Telegram bot is online. YES/NO are acknowledgements only; all trading is manual.")
+        while True:
+            try:
+                self.run_once()
+            except requests.RequestException as exc:
+                print(f"Telegram network error: {exc}")
+            except Exception as exc:
+                print(f"Telegram polling error: {exc}")
+            self.sleep(self.poll_interval)
+
+
+def main() -> None:
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    allowed = parse_allowed_user_ids(os.getenv("TELEGRAM_ALLOWED_USER_IDS"))
+    state_file = os.getenv("TELEGRAM_UPDATE_OFFSET_FILE", ".telegram_update_offset")
+    bot = TelegramSignalBot(
+        token or "", chat_id or "", allowed,
+        state_file=state_file,
+    )
+    bot.run_forever()
+
 
 if __name__ == "__main__":
     main()
