@@ -78,7 +78,11 @@ class TelegramSignalBot:
             timeout=15,
         )
         response.raise_for_status()
-        return bool(response.json().get("ok"))
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            description = payload.get("description", "invalid Telegram response") if isinstance(payload, dict) else "invalid Telegram response"
+            raise RuntimeError(f"Telegram sendMessage rejected: {description}")
+        return True
 
     def get_updates(self) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"timeout": 10}
@@ -87,9 +91,13 @@ class TelegramSignalBot:
         response = self.session.get(f"{self.api}/getUpdates", params=params, timeout=15)
         response.raise_for_status()
         payload = response.json()
-        if not payload.get("ok"):
-            return []
-        return payload.get("result", [])
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            description = payload.get("description", "invalid Telegram response") if isinstance(payload, dict) else "invalid Telegram response"
+            raise RuntimeError(f"Telegram getUpdates rejected: {description}")
+        result = payload.get("result")
+        if not isinstance(result, list):
+            raise RuntimeError("Telegram getUpdates returned a malformed result")
+        return result
 
     def handle_update(self, update: dict[str, Any]) -> str | None:
         update_id = update.get("update_id")
@@ -97,6 +105,9 @@ class TelegramSignalBot:
             return None
         # Advance offset exactly once per update, including unauthorized updates.
         if self.offset is not None and update_id < self.offset:
+            return None
+        # Telegram update IDs must be non-negative integers; reject malformed data.
+        if update_id < 0:
             return None
         self.offset = update_id + 1
         self._save_offset()
