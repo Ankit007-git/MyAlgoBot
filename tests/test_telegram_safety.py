@@ -108,5 +108,42 @@ class TelegramSafetyTests(unittest.TestCase):
         self.assertEqual(len(self.session.posts), 1)
 
 
+    def test_telegram_send_api_rejection_fails_closed(self):
+        class RejectedSession(FakeSession):
+            def post(self, url, **kwargs):
+                return FakeResponse({"ok": False, "description": "chat not found"})
+
+        bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=RejectedSession(),
+            state_file=self.state_file,
+        )
+        with self.assertRaisesRegex(RuntimeError, "chat not found"):
+            bot.send("test")
+
+    def test_telegram_get_updates_api_rejection_fails_closed(self):
+        class RejectedSession(FakeSession):
+            def get(self, url, **kwargs):
+                return FakeResponse({"ok": False, "description": "polling conflict"})
+
+        bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=RejectedSession(),
+            state_file=self.state_file,
+        )
+        with self.assertRaisesRegex(RuntimeError, "polling conflict"):
+            bot.get_updates()
+
+    def test_malformed_telegram_updates_payload_fails_closed(self):
+        class MalformedSession(FakeSession):
+            def get(self, url, **kwargs):
+                return FakeResponse({"ok": True, "result": {}})
+
+        bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=MalformedSession(),
+            state_file=self.state_file,
+        )
+        with self.assertRaisesRegex(RuntimeError, "malformed result"):
+            bot.get_updates()
+
+
 if __name__ == "__main__":
     unittest.main()
