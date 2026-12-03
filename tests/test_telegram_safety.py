@@ -108,6 +108,35 @@ class TelegramSafetyTests(unittest.TestCase):
         self.assertEqual(len(self.session.posts), 1)
 
 
+
+    def test_failed_acknowledgement_does_not_advance_offset_and_can_retry(self):
+        class FlakySession(FakeSession):
+            def __init__(self):
+                super().__init__()
+                self.fail_once = True
+
+            def post(self, url, **kwargs):
+                if self.fail_once:
+                    self.fail_once = False
+                    raise RuntimeError("temporary send failure")
+                return super().post(url, **kwargs)
+
+        session = FlakySession()
+        bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=session,
+            state_file=self.state_file,
+        )
+        update = make_update(update_id=30)
+        with self.assertRaisesRegex(RuntimeError, "temporary send failure"):
+            bot.handle_update(update)
+        self.assertIsNone(bot.offset)
+        self.assertFalse(self.state_file.exists())
+
+        reply = bot.handle_update(update)
+        self.assertIn("acknowledgement only", reply)
+        self.assertEqual(bot.offset, 31)
+        self.assertEqual(self.state_file.read_text(), "31")
+
     def test_telegram_send_api_rejection_fails_closed(self):
         class RejectedSession(FakeSession):
             def post(self, url, **kwargs):
