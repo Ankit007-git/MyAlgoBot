@@ -1,0 +1,4 @@
+.telegram_update_offset
+.telegram_update_offset.tmp
+__pycache__/
+*.py[cod]
