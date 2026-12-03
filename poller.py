@@ -109,10 +109,14 @@ class TelegramSignalBot:
         # Telegram update IDs must be non-negative integers; reject malformed data.
         if update_id < 0:
             return None
-        self.offset = update_id + 1
-        self._save_offset()
+        next_offset = update_id + 1
 
+        # Unauthorized and irrelevant updates can be safely skipped.
+        # For YES/NO, persist the offset only after Telegram confirms the reply;
+        # otherwise the update remains retryable after a transient send failure.
         if not is_authorized(update, self.chat_id, self.allowed_user_ids):
+            self.offset = next_offset
+            self._save_offset()
             return None
 
         message = update.get("message") or update.get("edited_message") or {}
@@ -123,8 +127,12 @@ class TelegramSignalBot:
         elif command == "NO":
             reply = "NO received. Acknowledgement recorded; no order has been or will be placed."
         else:
+            self.offset = next_offset
+            self._save_offset()
             return None
         self.send(reply)
+        self.offset = next_offset
+        self._save_offset()
         return reply
 
     def run_once(self) -> int:
