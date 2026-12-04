@@ -15,8 +15,8 @@ from urllib.parse import urljoin
 import requests
 
 TELEGRAM_API = "https://api.telegram.org"
-SIGNAL_ID_RE = re.compile(r"^Signal ID:\\s*([A-Za-z0-9._:-]+)\\s*$", re.MULTILINE)
-SIGNAL_VERSION_RE = re.compile(r"^Version:\\s*(\\d+)\\s*$", re.MULTILINE)
+SIGNAL_ID_RE = re.compile(r"^Signal ID:\s*([A-Za-z0-9._:-]+)\s*$", re.MULTILINE)
+SIGNAL_VERSION_RE = re.compile(r"^Version:\s*(\d+)\s*$", re.MULTILINE)
 
 
 def parse_allowed_user_ids(raw: str | None) -> set[int]:
