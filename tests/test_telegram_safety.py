@@ -235,6 +235,7 @@ class BrainSignalPublisherTests(unittest.TestCase):
             "symbol": "RELIANCE",
             "timeframe": "15m",
             "transaction_type": "BUY",
+            "product": "D",
             "entry": 1500.0,
             "stop_loss": 1490.0,
             "target": 1520.0,
@@ -284,6 +285,7 @@ class BrainSignalPublisherTests(unittest.TestCase):
         self.assertEqual(len(telegram.posts), 1)
         message = telegram.posts[0][1]["json"]["text"]
         self.assertIn("LIVE SIGNAL (MANUAL EXECUTION ONLY)", message)
+        self.assertIn("Product: DELIVERY (D)", message)
         self.assertIn("Signal ID: REL-001", message)
         self.assertIn("Live trigger: 1500.00", message)
         self.assertIn("Version: 3", message)
