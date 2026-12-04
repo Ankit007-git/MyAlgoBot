@@ -122,6 +122,120 @@ class TelegramSignalBot:
             raise RuntimeError("Telegram getUpdates returned a malformed result")
         return result
 
+    @staticmethod
+    def _format_live_signal(signal: dict[str, Any]) -> str:
+        """Render only a complete Brain-approved live signal; never infer missing trade values."""
+        required = (
+            "signal_id", "signal_version", "strategy_id", "strategy_version",
+            "symbol", "timeframe", "transaction_type", "entry", "stop_loss",
+            "target", "current_price", "quantity", "net_reward_risk",
+            "risk_amount_estimate", "estimated_round_trip_cost", "expires_at",
+            "data_timestamp",
+        )
+        missing = [key for key in required if signal.get(key) is None]
+        if missing:
+            raise RuntimeError("Brain live signal is incomplete: " + ", ".join(missing))
+        if (signal.get("decision_status") != "LIVE_SIGNAL"
+                or signal.get("live_signal_published") is not True
+                or signal.get("status") != "ELIGIBLE"
+                or signal.get("automatic_execution") is not False):
+            raise RuntimeError("Brain signal did not satisfy the validated signal-only publication contract.")
+        if signal.get("broker_order_submitted") is True:
+            raise RuntimeError("Unsafe Brain response: broker order submission must remain false.")
+        side = str(signal["transaction_type"]).upper()
+        if side not in {"BUY", "SELL"}:
+            raise RuntimeError("Unsupported signal direction.")
+        signal_id = str(signal["signal_id"])
+        if not re.fullmatch(r"[A-Za-z0-9._:-]+", signal_id):
+            raise RuntimeError("Signal ID contains unsupported characters.")
+        version = int(signal["signal_version"])
+        quantity = int(signal["quantity"])
+        entry = float(signal["entry"])
+        stop = float(signal["stop_loss"])
+        target = float(signal["target"])
+        quote = float(signal["current_price"])
+        net_rr = float(signal["net_reward_risk"])
+        risk_with_costs = float(signal["risk_amount_estimate"]) + float(signal["estimated_round_trip_cost"])
+        values = (entry, stop, target, quote, net_rr, risk_with_costs)
+        if not all(value > 0 for value in values) or quantity <= 0 or net_rr < 2.0:
+            raise RuntimeError("Brain signal contains invalid price, quantity, risk or net R:R values.")
+        if side == "BUY" and not stop < entry < target:
+            raise RuntimeError("BUY signal levels are inconsistent.")
+        if side == "SELL" and not target < entry < stop:
+            raise RuntimeError("SELL signal levels are inconsistent.")
+        return (
+            "🚨 PROJECT TITAN — LIVE SIGNAL (MANUAL EXECUTION ONLY)\n"
+            f"Symbol: {str(signal['symbol']).upper()} | {side}\n"
+            f"Timeframe: {signal['timeframe']}\n"
+            f"Entry reference: {entry:.2f} | Latest quote: {quote:.2f}\n"
+            f"Stop-loss reference: {stop:.2f}\n"
+            f"Target reference: {target:.2f}\n"
+            f"Quantity: {quantity}\n"
+            f"Estimated risk incl. stated costs: ₹{risk_with_costs:.2f}\n"
+            f"Net reward:risk: 1:{net_rr:.2f}\n"
+            f"Strategy: {signal['strategy_id']} v{signal['strategy_version']}\n"
+            f"Signal ID: {signal_id}\n"
+            f"Version: {version}\n"
+            f"Data timestamp: {signal['data_timestamp']}\n"
+            f"Expires: {signal['expires_at']}\n"
+            "Validation, live checks and risk gate: PASS\n"
+            "Reply YES directly to this exact message to request a manual Upstox review. Reply NO to reject.\n"
+            "TITAN has NOT placed an order. SL/target are reference levels, not active broker protection. "
+            "You must review in Upstox and manually click Place Order."
+        )
+
+    def _send_signal_message(self, message: str) -> str:
+        response = self.session.post(
+            f"{self.api}/sendMessage",
+            json={"chat_id": self.chat_id, "text": message},
+            timeout=15,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise RuntimeError("Telegram rejected the live signal message.")
+        result = payload.get("result")
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        if not isinstance(message_id, (int, str)) or not str(message_id):
+            raise RuntimeError("Telegram response did not include a message ID; publication is unconfirmed.")
+        return str(message_id)
+
+    def publish_available_signals(self) -> int:
+        """Deliver only current Brain LIVE_SIGNAL packets, then acknowledge delivery in Brain."""
+        if not self.brain_api_url or not self.titan_control_token:
+            return 0
+        headers = {"X-Titan-Control-Token": self.titan_control_token}
+        response = self.brain_session.get(
+            f"{self.brain_api_url}/signals", headers=headers, timeout=20
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if (not isinstance(payload, dict)
+                or payload.get("mode") != "VALIDATED_SIGNAL_ONLY"
+                or payload.get("live_execution_enabled") is not False
+                or not isinstance(payload.get("signals"), list)):
+            raise RuntimeError("Brain returned an invalid live-signal feed contract.")
+        published = 0
+        for signal in payload["signals"]:
+            if not isinstance(signal, dict):
+                raise RuntimeError("Brain returned a malformed signal record.")
+            message = self._format_live_signal(signal)
+            message_id = self._send_signal_message(message)
+            signal_id = str(signal["signal_id"])
+            version = int(signal["signal_version"])
+            ack = self.brain_session.post(
+                f"{self.brain_api_url}/signals/{signal_id}/{version}/published",
+                headers=headers,
+                json={"telegram_message_id": message_id},
+                timeout=20,
+            )
+            ack.raise_for_status()
+            ack_payload = ack.json()
+            if not isinstance(ack_payload, dict) or ack_payload.get("acknowledged") is not True:
+                raise RuntimeError("Brain did not acknowledge Telegram delivery; retry may deliver this signal again.")
+            published += 1
+        return published
+
     def _prepare_signal(self, signal_id: str, signal_version: int) -> str:
         if not self.brain_api_url or not self.titan_control_token:
             return "Approval service is not configured. No order was prepared or placed."
@@ -192,6 +306,7 @@ class TelegramSignalBot:
         return reply
 
     def run_once(self) -> int:
+        self.publish_available_signals()
         processed = 0
         for update in self.get_updates():
             self.handle_update(update)
