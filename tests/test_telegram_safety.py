@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from poller import TelegramSignalBot, is_authorized, parse_allowed_user_ids
+from poller import TelegramSignalBot, is_authorized, parse_allowed_user_ids, signal_reference_from_reply
 
 
 class FakeResponse:
@@ -60,6 +60,11 @@ class TelegramSafetyTests(unittest.TestCase):
     def test_invalid_allowlist_fails_closed(self):
         with self.assertRaises(ValueError):
             parse_allowed_user_ids("123,not-a-number")
+
+    def test_signal_reference_requires_exact_reply_with_id_and_version(self):
+        self.assertEqual(signal_reference_from_reply({"reply_to_message": {"text": "Signal ID: ABC-1\\nVersion: 2"}}), ("ABC-1", 2))
+        self.assertIsNone(signal_reference_from_reply({"text": "YES"}))
+        self.assertIsNone(signal_reference_from_reply({"reply_to_message": {"text": "Signal ID: ABC-1"}}))
 
     def test_authorized_user_and_chat(self):
         self.assertTrue(is_authorized(make_update(), "456", {123}))
