@@ -5,6 +5,7 @@ Brain API to prepare a one-use Upstox review handoff; it never places orders.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -306,7 +307,12 @@ class TelegramSignalBot:
         return reply
 
     def run_once(self) -> int:
-        self.publish_available_signals()
+        try:
+            self.publish_available_signals()
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Brain live-signal polling failed; continuing Telegram approval processing."
+            )
         processed = 0
         for update in self.get_updates():
             self.handle_update(update)
