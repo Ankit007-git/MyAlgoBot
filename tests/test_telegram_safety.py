@@ -238,6 +238,7 @@ class BrainSignalPublisherTests(unittest.TestCase):
             "entry": 1500.0,
             "stop_loss": 1490.0,
             "target": 1520.0,
+            "trigger_price": 1500.0,
             "current_price": 1501.0,
             "quantity": 10,
             "net_reward_risk": 2.0,
@@ -284,6 +285,7 @@ class BrainSignalPublisherTests(unittest.TestCase):
         message = telegram.posts[0][1]["json"]["text"]
         self.assertIn("LIVE SIGNAL (MANUAL EXECUTION ONLY)", message)
         self.assertIn("Signal ID: REL-001", message)
+        self.assertIn("Live trigger: 1500.00", message)
         self.assertIn("Version: 3", message)
         self.assertIn("manually click Place Order", message)
         self.assertEqual(len(brain.gets), 1)
