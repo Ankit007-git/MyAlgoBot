@@ -129,7 +129,7 @@ class TelegramSignalBot:
         required = (
             "signal_id", "signal_version", "strategy_id", "strategy_version",
             "symbol", "timeframe", "transaction_type", "entry", "stop_loss",
-            "target", "current_price", "quantity", "net_reward_risk",
+            "target", "trigger_price", "current_price", "quantity", "net_reward_risk",
             "risk_amount_estimate", "estimated_round_trip_cost", "expires_at",
             "data_timestamp",
         )
@@ -154,21 +154,22 @@ class TelegramSignalBot:
         entry = float(signal["entry"])
         stop = float(signal["stop_loss"])
         target = float(signal["target"])
+        trigger = float(signal["trigger_price"])
         quote = float(signal["current_price"])
         net_rr = float(signal["net_reward_risk"])
         risk_with_costs = float(signal["risk_amount_estimate"]) + float(signal["estimated_round_trip_cost"])
-        values = (entry, stop, target, quote, net_rr, risk_with_costs)
+        values = (entry, stop, target, trigger, quote, net_rr, risk_with_costs)
         if not all(value > 0 for value in values) or quantity <= 0 or net_rr < 2.0:
             raise RuntimeError("Brain signal contains invalid price, quantity, risk or net R:R values.")
-        if side == "BUY" and not stop < entry < target:
-            raise RuntimeError("BUY signal levels are inconsistent.")
-        if side == "SELL" and not target < entry < stop:
-            raise RuntimeError("SELL signal levels are inconsistent.")
+        if side == "BUY" and (not stop < entry < target or quote <= trigger):
+            raise RuntimeError("BUY signal levels or live trigger are inconsistent.")
+        if side == "SELL" and (not target < entry < stop or quote >= trigger):
+            raise RuntimeError("SELL signal levels or live trigger are inconsistent.")
         return (
             "🚨 PROJECT TITAN — LIVE SIGNAL (MANUAL EXECUTION ONLY)\n"
             f"Symbol: {str(signal['symbol']).upper()} | {side}\n"
             f"Timeframe: {signal['timeframe']}\n"
-            f"Entry reference: {entry:.2f} | Latest quote: {quote:.2f}\n"
+            f"Entry reference: {entry:.2f} | Live trigger: {trigger:.2f} | Latest quote: {quote:.2f}\n"
             f"Stop-loss reference: {stop:.2f}\n"
             f"Target reference: {target:.2f}\n"
             f"Quantity: {quantity}\n"
