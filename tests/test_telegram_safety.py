@@ -317,3 +317,26 @@ class BrainSignalPublisherTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "incomplete|validated"):
                 bot.publish_available_signals()
+
+
+
+class BrainPublisherFailureIsolationTests(unittest.TestCase):
+    def test_brain_feed_failure_does_not_block_telegram_update_processing(self):
+        class BrokenBrainSession:
+            def get(self, url, **kwargs):
+                raise RuntimeError("Brain unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            bot = TelegramSignalBot(
+                "dummy-token", "456", {123}, session=FakeSession(),
+                state_file=Path(directory) / "offset",
+                brain_api_url="https://brain.example.com",
+                titan_control_token="control-secret",
+                brain_session=BrokenBrainSession(),
+            )
+            update = make_update(text="NO")
+            handled = []
+            bot.get_updates = lambda: [update]
+            bot.handle_update = lambda item: handled.append(item)
+            self.assertEqual(bot.run_once(), 1)
+            self.assertEqual(handled, [update])
