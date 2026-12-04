@@ -128,7 +128,7 @@ class TelegramSignalBot:
         """Render only a complete Brain-approved live signal; never infer missing trade values."""
         required = (
             "signal_id", "signal_version", "strategy_id", "strategy_version",
-            "symbol", "timeframe", "transaction_type", "entry", "stop_loss",
+            "symbol", "timeframe", "transaction_type", "product", "entry", "stop_loss",
             "target", "trigger_price", "current_price", "quantity", "net_reward_risk",
             "risk_amount_estimate", "estimated_round_trip_cost", "expires_at",
             "data_timestamp",
@@ -144,6 +144,11 @@ class TelegramSignalBot:
         if signal.get("broker_order_submitted") is True:
             raise RuntimeError("Unsafe Brain response: broker order submission must remain false.")
         side = str(signal["transaction_type"]).upper()
+        product = str(signal["product"]).upper()
+        if product not in {"I", "D"}:
+            raise RuntimeError("Unsupported equity product.")
+        if signal.get("strategy_id") == "SWING_BREAKOUT" and product != "D":
+            raise RuntimeError("SWING_BREAKOUT must use delivery product D.")
         if side not in {"BUY", "SELL"}:
             raise RuntimeError("Unsupported signal direction.")
         signal_id = str(signal["signal_id"])
@@ -168,7 +173,7 @@ class TelegramSignalBot:
         return (
             "🚨 PROJECT TITAN — LIVE SIGNAL (MANUAL EXECUTION ONLY)\n"
             f"Symbol: {str(signal['symbol']).upper()} | {side}\n"
-            f"Timeframe: {signal['timeframe']}\n"
+            f"Timeframe: {signal['timeframe']} | Product: {'DELIVERY (D)' if product == 'D' else 'INTRADAY (I)'}\n"
             f"Entry reference: {entry:.2f} | Live trigger: {trigger:.2f} | Latest quote: {quote:.2f}\n"
             f"Stop-loss reference: {stop:.2f}\n"
             f"Target reference: {target:.2f}\n"
