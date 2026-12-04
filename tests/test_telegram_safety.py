@@ -213,3 +213,134 @@ class TelegramSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class BrainSignalPublisherTests(unittest.TestCase):
+    def test_only_live_gated_brain_signals_are_sent_and_acknowledged(self):
+        telegram = FakeSession()
+        original_post = telegram.post
+
+        def telegram_post(url, **kwargs):
+            telegram.posts.append((url, kwargs))
+            return FakeResponse({"ok": True, "result": {"message_id": 778}})
+
+        telegram.post = telegram_post
+
+        signal = {
+            "signal_id": "REL-001",
+            "signal_version": 3,
+            "strategy_id": "SWING_BREAKOUT",
+            "strategy_version": "1.0.0",
+            "symbol": "RELIANCE",
+            "timeframe": "15m",
+            "transaction_type": "BUY",
+            "product": "D",
+            "entry": 1500.0,
+            "stop_loss": 1490.0,
+            "target": 1520.0,
+            "trigger_price": 1500.0,
+            "current_price": 1501.0,
+            "quantity": 10,
+            "net_reward_risk": 2.0,
+            "risk_amount_estimate": 100.0,
+            "estimated_round_trip_cost": 5.0,
+            "expires_at": "2026-12-04T10:00:00+00:00",
+            "data_timestamp": "2026-12-04T09:59:00+00:00",
+            "decision_status": "LIVE_SIGNAL",
+            "live_signal_published": True,
+            "status": "ELIGIBLE",
+            "automatic_execution": False,
+            "broker_order_submitted": False,
+        }
+
+        class BrainSession:
+            def __init__(self):
+                self.gets = []
+                self.posts = []
+
+            def get(self, url, **kwargs):
+                self.gets.append((url, kwargs))
+                return FakeResponse({
+                    "mode": "VALIDATED_SIGNAL_ONLY",
+                    "live_execution_enabled": False,
+                    "signals": [signal],
+                })
+
+            def post(self, url, **kwargs):
+                self.posts.append((url, kwargs))
+                return FakeResponse({"acknowledged": True, "created": True})
+
+        brain = BrainSession()
+        with tempfile.TemporaryDirectory() as directory:
+            bot = TelegramSignalBot(
+                "dummy-token", "456", {123}, session=telegram,
+                state_file=Path(directory) / "offset",
+                brain_api_url="https://brain.example.com",
+                titan_control_token="control-secret",
+                brain_session=brain,
+            )
+            self.assertEqual(bot.publish_available_signals(), 1)
+
+        self.assertEqual(len(telegram.posts), 1)
+        message = telegram.posts[0][1]["json"]["text"]
+        self.assertIn("LIVE SIGNAL (MANUAL EXECUTION ONLY)", message)
+        self.assertIn("Product: DELIVERY (D)", message)
+        self.assertIn("Signal ID: REL-001", message)
+        self.assertIn("Live trigger: 1500.00", message)
+        self.assertIn("Version: 3", message)
+        self.assertIn("manually click Place Order", message)
+        self.assertEqual(len(brain.gets), 1)
+        self.assertEqual(len(brain.posts), 1)
+        self.assertTrue(brain.posts[0][0].endswith("/signals/REL-001/3/published"))
+        self.assertEqual(brain.posts[0][1]["json"]["telegram_message_id"], "778")
+        self.assertNotIn("/order/place", brain.posts[0][0])
+
+    def test_publisher_rejects_high_score_or_unvalidated_signal(self):
+        signal = {
+            "signal_id": "REL-002", "signal_version": 1,
+            "decision_status": "WATCHLIST", "live_signal_published": False,
+            "status": "WATCH", "automatic_execution": False,
+        }
+
+        class BrainSession:
+            def get(self, url, **kwargs):
+                return FakeResponse({
+                    "mode": "VALIDATED_SIGNAL_ONLY",
+                    "live_execution_enabled": False,
+                    "signals": [signal],
+                })
+
+        with tempfile.TemporaryDirectory() as directory:
+            bot = TelegramSignalBot(
+                "dummy-token", "456", {123}, session=FakeSession(),
+                state_file=Path(directory) / "offset",
+                brain_api_url="https://brain.example.com",
+                titan_control_token="control-secret",
+                brain_session=BrainSession(),
+            )
+            with self.assertRaisesRegex(RuntimeError, "incomplete|validated"):
+                bot.publish_available_signals()
+
+
+
+class BrainPublisherFailureIsolationTests(unittest.TestCase):
+    def test_brain_feed_failure_does_not_block_telegram_update_processing(self):
+        class BrokenBrainSession:
+            def get(self, url, **kwargs):
+                raise RuntimeError("Brain unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            bot = TelegramSignalBot(
+                "dummy-token", "456", {123}, session=FakeSession(),
+                state_file=Path(directory) / "offset",
+                brain_api_url="https://brain.example.com",
+                titan_control_token="control-secret",
+                brain_session=BrokenBrainSession(),
+            )
+            update = make_update(text="NO")
+            handled = []
+            bot.get_updates = lambda: [update]
+            bot.handle_update = lambda item: handled.append(item)
+            self.assertEqual(bot.run_once(), 1)
+            self.assertEqual(handled, [update])

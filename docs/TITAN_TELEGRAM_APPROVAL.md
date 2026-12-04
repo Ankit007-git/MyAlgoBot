@@ -47,3 +47,11 @@ The UpLink token and registered HTTPS redirect URL remain in Brain only as `UPST
 - Margin and leverage are never guessed.
 - No broker order submission, modification, cancellation or exit is implemented in the Body.
 - The strategy publisher must register an ELIGIBLE signal version in Brain before sending its Telegram signal message.
+
+
+## Live signal delivery
+- The Body polls the authenticated Brain `GET /signals` feed and sends only records marked `LIVE_SIGNAL`, `ELIGIBLE`, and `automatic_execution=false`.
+- After Telegram confirms a message ID, Body acknowledges that exact signal ID/version through Brain's `/signals/{id}/{version}/published` endpoint. Brain persists the delivery acknowledgement so it is not repeatedly returned.
+- Telegram delivery is not trade approval. YES must be a direct reply to the exact signal message; Brain revalidates the latest quote and every live gate before preparing a manual Upstox review.
+- TITAN never places, modifies or cancels broker orders. SL/target remain reference levels unless separately protected by the broker.
+- Delivery is at-least-once: if Telegram accepts a message but the subsequent Brain acknowledgement fails, the same signal may be delivered again on retry. The signal ID/version makes duplicates identifiable.
