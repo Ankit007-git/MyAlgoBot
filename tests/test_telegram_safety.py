@@ -170,7 +170,7 @@ class TelegramSafetyTests(unittest.TestCase):
         self.assertFalse(self.state_file.exists())
 
         reply = bot.handle_update(update)
-        self.assertIn("acknowledgement only", reply)
+        self.assertIn("Reply YES directly", reply)
         self.assertEqual(bot.offset, 31)
         self.assertEqual(self.state_file.read_text(), "31")
 
