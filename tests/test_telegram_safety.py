@@ -92,7 +92,7 @@ class TelegramSafetyTests(unittest.TestCase):
             state_file=self.state_file, brain_api_url="https://titan.example.com",
             titan_control_token="internal-secret", brain_session=brain,
         )
-        original = {"text": "PROJECT TITAN signal\\nSignal ID: REL-001\\nVersion: 3"}
+        original = {"text": "PROJECT TITAN signal\nSignal ID: REL-001\nVersion: 3"}
         reply = bot.handle_update(make_update(reply_to_message=original))
         self.assertIn("YES approved for signal REL-001 v3", reply)
         self.assertIn("https://titan.example.com/execution/handoff/opaque-ticket", reply)
