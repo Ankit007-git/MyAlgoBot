@@ -30,15 +30,15 @@ class FakeSession:
         return FakeResponse({"ok": True, "result": []})
 
 
-def make_update(update_id=10, user_id=123, chat_id=456, text="YES"):
-    return {
-        "update_id": update_id,
-        "message": {
-            "chat": {"id": chat_id},
-            "from": {"id": user_id},
-            "text": text,
-        },
+def make_update(update_id=10, user_id=123, chat_id=456, text="YES", reply_to_message=None):
+    message = {
+        "chat": {"id": chat_id},
+        "from": {"id": user_id},
+        "text": text,
     }
+    if reply_to_message is not None:
+        message["reply_to_message"] = reply_to_message
+    return {"update_id": update_id, "message": message}
 
 
 class TelegramSafetyTests(unittest.TestCase):
@@ -66,12 +66,44 @@ class TelegramSafetyTests(unittest.TestCase):
         self.assertFalse(is_authorized(make_update(user_id=999), "456", {123}))
         self.assertFalse(is_authorized(make_update(chat_id=999), "456", {123}))
 
-    def test_yes_only_acknowledges_and_never_places_order(self):
+    def test_yes_without_reply_to_signal_does_not_prepare_order(self):
         reply = self.bot.handle_update(make_update(text="YES"))
-        self.assertIn("acknowledgement only", reply)
-        self.assertIn("No order will be placed", reply)
+        self.assertIn("Reply YES directly", reply)
+        self.assertIn("No order was prepared", reply)
         self.assertEqual(len(self.session.posts), 1)
         self.assertNotIn("/order/place", self.session.posts[0][0])
+
+    def test_yes_reply_to_exact_signal_calls_brain_and_returns_uplink_handoff(self):
+        class BrainSession:
+            def __init__(self):
+                self.posts = []
+
+            def post(self, url, **kwargs):
+                self.posts.append((url, kwargs))
+                return FakeResponse({
+                    "status": "PREPARED_FOR_MANUAL_REVIEW",
+                    "handoff_url": "/execution/handoff/opaque-ticket",
+                    "broker_order_submitted": False,
+                })
+
+        brain = BrainSession()
+        bot = TelegramSignalBot(
+            "dummy-token", "456", {123}, session=self.session,
+            state_file=self.state_file, brain_api_url="https://titan.example.com",
+            titan_control_token="internal-secret", brain_session=brain,
+        )
+        original = {"text": "PROJECT TITAN signal\\nSignal ID: REL-001\\nVersion: 3"}
+        reply = bot.handle_update(make_update(reply_to_message=original))
+        self.assertIn("YES approved for signal REL-001 v3", reply)
+        self.assertIn("https://titan.example.com/execution/handoff/opaque-ticket", reply)
+        self.assertIn("manually click Place Order", reply)
+        self.assertEqual(len(brain.posts), 1)
+        self.assertEqual(brain.posts[0][0], "https://titan.example.com/execution/approve")
+        self.assertEqual(brain.posts[0][1]["headers"]["X-Titan-Control-Token"], "internal-secret")
+        self.assertEqual(brain.posts[0][1]["json"], {
+            "approval_text": "YES", "signal_id": "REL-001", "signal_version": 3,
+        })
+        self.assertNotIn("/order/place", brain.posts[0][0])
 
     def test_no_acknowledges_without_execution(self):
         reply = self.bot.handle_update(make_update(text="NO"))
