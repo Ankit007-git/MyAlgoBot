@@ -62,7 +62,7 @@ class TelegramSafetyTests(unittest.TestCase):
             parse_allowed_user_ids("123,not-a-number")
 
     def test_signal_reference_requires_exact_reply_with_id_and_version(self):
-        self.assertEqual(signal_reference_from_reply({"reply_to_message": {"text": "Signal ID: ABC-1\\nVersion: 2"}}), ("ABC-1", 2))
+        self.assertEqual(signal_reference_from_reply({"reply_to_message": {"text": "Signal ID: ABC-1\nVersion: 2"}}), ("ABC-1", 2))
         self.assertIsNone(signal_reference_from_reply({"text": "YES"}))
         self.assertIsNone(signal_reference_from_reply({"reply_to_message": {"text": "Signal ID: ABC-1"}}))
 
